@@ -34,14 +34,7 @@ pipeline {
         DB_PASSWORD_URL=$(python3 -c 'import os,urllib.parse; print(urllib.parse.quote(os.environ["POSTGRES_PASSWORD"], safe=""))')
         docker run -d --name "$APP_CONTAINER" --network "$TEST_NETWORK" -p "$APP_PORT:5000" \
           -e DATABASE_URL="postgresql+psycopg://taskuser:$DB_PASSWORD_URL@$DB_CONTAINER:5432/taskdb" "$APP_IMAGE"
-        for i in $(seq 1 30); do
-          if curl -fsS http://127.0.0.1:"$APP_PORT"/health; then break; fi
-          if [ "$(docker inspect -f '{{.State.Running}}' "$APP_CONTAINER")" != true ]; then
-            docker logs "$APP_CONTAINER" >&2
-            exit 1
-          fi
-          sleep 2
-        done
+        for i in $(seq 1 30); do curl -fsS http://127.0.0.1:"$APP_PORT"/health && break; sleep 2; done
         curl -fsS http://127.0.0.1:"$APP_PORT"/health'''
         }
       }
@@ -52,7 +45,7 @@ pipeline {
         sh 'docker build -t "$TEST_IMAGE" ./tests'
         sh 'docker run -d --name "$SELENIUM_CONTAINER" --network "$TEST_NETWORK" selenium/standalone-chrome:4.34.0'
         sh '''for i in $(seq 1 30); do docker exec "$SELENIUM_CONTAINER" curl -fsS http://localhost:4444/status && break; sleep 2; done'''
-        sh 'APP_IP=$(docker inspect -f "{{range.NetworkSettings.Networks}}{{.IPAddress}}{{end}}" "$APP_CONTAINER"); docker run --rm --network "$TEST_NETWORK" -e BASE_URL=http://$APP_IP:5000 -e SELENIUM_URL=http://$SELENIUM_CONTAINER:4444/wd/hub -v "$WORKSPACE/reports:/reports" "$TEST_IMAGE"'
+        sh 'APP_GATEWAY=$(docker network inspect -f "{{(index .IPAM.Config 0).Gateway}}" "$TEST_NETWORK"); docker run --rm --network "$TEST_NETWORK" -e BASE_URL=http://$APP_GATEWAY:5000 -e SELENIUM_URL=http://$SELENIUM_CONTAINER:4444/wd/hub -v "$WORKSPACE/reports:/reports" "$TEST_IMAGE"'
       }
       post { always { junit testResults: 'reports/report.xml', allowEmptyResults: true } }
     }
@@ -80,3 +73,4 @@ pipeline {
     }
   }
 }
+
