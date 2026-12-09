@@ -31,9 +31,17 @@ pipeline {
           -e POSTGRES_DB=taskdb -e POSTGRES_USER=taskuser -e POSTGRES_PASSWORD="$POSTGRES_PASSWORD" postgres:16-alpine
         for i in $(seq 1 30); do docker exec "$DB_CONTAINER" pg_isready -U taskuser -d taskdb && break; sleep 2; done
         docker exec "$DB_CONTAINER" pg_isready -U taskuser -d taskdb
+        DB_PASSWORD_URL=$(python3 -c 'import os,urllib.parse; print(urllib.parse.quote(os.environ["POSTGRES_PASSWORD"], safe=""))')
         docker run -d --name "$APP_CONTAINER" --network "$TEST_NETWORK" -p "$APP_PORT:5000" \
-          -e DATABASE_URL="postgresql+psycopg://taskuser:$POSTGRES_PASSWORD@$DB_CONTAINER:5432/taskdb" "$APP_IMAGE"
-        for i in $(seq 1 30); do curl -fsS http://127.0.0.1:"$APP_PORT"/health && break; sleep 2; done
+          -e DATABASE_URL="postgresql+psycopg://taskuser:$DB_PASSWORD_URL@$DB_CONTAINER:5432/taskdb" "$APP_IMAGE"
+        for i in $(seq 1 30); do
+          if curl -fsS http://127.0.0.1:"$APP_PORT"/health; then break; fi
+          if [ "$(docker inspect -f '{{.State.Running}}' "$APP_CONTAINER")" != true ]; then
+            docker logs "$APP_CONTAINER" >&2
+            exit 1
+          fi
+          sleep 2
+        done
         curl -fsS http://127.0.0.1:"$APP_PORT"/health'''
         }
       }
