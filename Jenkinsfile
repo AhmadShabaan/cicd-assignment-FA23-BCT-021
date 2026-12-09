@@ -43,9 +43,9 @@ pipeline {
       steps {
         sh 'mkdir -p reports'
         sh 'docker build -t "$TEST_IMAGE" ./tests'
-        sh 'docker run -d --name "$SELENIUM_CONTAINER" --network "$TEST_NETWORK" selenium/standalone-chrome:4.34.0'
+        sh 'docker run -d --name "$SELENIUM_CONTAINER" --network host selenium/standalone-chrome:4.34.0'
         sh '''for i in $(seq 1 30); do docker exec "$SELENIUM_CONTAINER" curl -fsS http://localhost:4444/status && break; sleep 2; done'''
-        sh 'APP_GATEWAY=$(docker network inspect -f "{{(index .IPAM.Config 0).Gateway}}" "$TEST_NETWORK"); docker run --rm --network "$TEST_NETWORK" -e BASE_URL=http://$APP_GATEWAY:5000 -e SELENIUM_URL=http://$SELENIUM_CONTAINER:4444/wd/hub -v "$WORKSPACE/reports:/reports" "$TEST_IMAGE"'
+        sh 'docker run --rm --network host -e BASE_URL=http://127.0.0.1:5000 -e SELENIUM_URL=http://127.0.0.1:4444/wd/hub -v "$WORKSPACE/reports:/reports" "$TEST_IMAGE"'
       }
       post { always { junit testResults: 'reports/report.xml', allowEmptyResults: true } }
     }
