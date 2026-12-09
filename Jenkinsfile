@@ -45,7 +45,7 @@ pipeline {
         sh 'docker build -t "$TEST_IMAGE" ./tests'
         sh 'docker run -d --name "$SELENIUM_CONTAINER" --network "$TEST_NETWORK" selenium/standalone-chrome:4.34.0'
         sh '''for i in $(seq 1 30); do docker exec "$SELENIUM_CONTAINER" curl -fsS http://localhost:4444/status && break; sleep 2; done'''
-        sh 'APP_IP=$(docker inspect -f "{{json .NetworkSettings.Networks}}" "$APP_CONTAINER" | python3 -c "import json,sys; d=json.load(sys.stdin); print(next(iter(d.values()))[\"IPAddress\"])" ); docker run --rm --network "$TEST_NETWORK" -e BASE_URL=http://$APP_IP:5000 -e SELENIUM_URL=http://$SELENIUM_CONTAINER:4444/wd/hub -v "$WORKSPACE/reports:/reports" "$TEST_IMAGE"'
+        sh 'APP_IP=$(docker inspect -f "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}" "$APP_CONTAINER" ); docker run --rm --network "$TEST_NETWORK" -e BASE_URL=http://$APP_IP:5000 -e SELENIUM_URL=http://$SELENIUM_CONTAINER:4444/wd/hub -v "$WORKSPACE/reports:/reports" "$TEST_IMAGE"'
       }
       post { always { junit testResults: 'reports/report.xml', allowEmptyResults: true } }
     }
