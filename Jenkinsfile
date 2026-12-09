@@ -1,77 +1,74 @@
 pipeline {
-    agent any
-    options {
-        skipDefaultCheckout()
-        disableConcurrentBuilds()
-        timestamps()
+  agent any
+  options { timestamps(); disableConcurrentBuilds() }
+  environment {
+    APP_IMAGE = "assignment3-task-app:${BUILD_NUMBER}"
+    TEST_IMAGE = "assignment3-selenium-tests:${BUILD_NUMBER}"
+    DB_CONTAINER = "assignment3-db-${BUILD_NUMBER}"
+    APP_CONTAINER = "assignment3-app-${BUILD_NUMBER}"
+    SELENIUM_CONTAINER = "assignment3-selenium-${BUILD_NUMBER}"
+    TEST_NETWORK = "assignment3-net-${BUILD_NUMBER}"
+    APP_PORT = "5000"
+  }
+  stages {
+    stage('Checkout') { steps { checkout scm } }
+    stage('Code Linting') {
+      steps {
+        sh 'docker run --rm -v "$WORKSPACE:/src" -w /src python:3.12-slim sh -c "pip install --quiet flake8 && flake8 app/app.py tests/test_app.py --max-line-length=120 --statistics"'
+      }
     }
-    triggers { githubPush() }
-    environment {
-        LIVE_NAME = 'cicd-fa23-bct-021-live'
-        LIVE_PORT = '8081'
+    stage('Code Build') {
+      steps {
+        sh 'docker build -t "$APP_IMAGE" ./app'
+        sh 'docker run --rm "$APP_IMAGE" python -m compileall -q /app'
+      }
     }
-    stages {
-        stage('Checkout') {
-            steps {
-                checkout scm
-                script {
-                    env.RUN_NAME = "cicd-fa23-bct-021-${env.BUILD_NUMBER}"
-                }
-                sh 'rm -rf results && mkdir results'
-            }
+    stage('Containerized Deployment') {
+      steps {
+        withCredentials([string(credentialsId: 'assignment3-db-password', variable: 'POSTGRES_PASSWORD')]) {
+        sh '''docker network create "$TEST_NETWORK"
+        docker run -d --name "$DB_CONTAINER" --network "$TEST_NETWORK" \
+          -e POSTGRES_DB=taskdb -e POSTGRES_USER=taskuser -e POSTGRES_PASSWORD="$POSTGRES_PASSWORD" postgres:16-alpine
+        for i in $(seq 1 30); do docker exec "$DB_CONTAINER" pg_isready -U taskuser -d taskdb && break; sleep 2; done
+        docker exec "$DB_CONTAINER" pg_isready -U taskuser -d taskdb
+        docker run -d --name "$APP_CONTAINER" --network "$TEST_NETWORK" -p "$APP_PORT:5000" \
+          -e DATABASE_URL="postgresql+psycopg://taskuser:$POSTGRES_PASSWORD@$DB_CONTAINER:5432/taskdb" "$APP_IMAGE"
+        for i in $(seq 1 30); do curl -fsS http://127.0.0.1:"$APP_PORT"/health && break; sleep 2; done
+        curl -fsS http://127.0.0.1:"$APP_PORT"/health'''
         }
-        stage('Package') {
-            steps {
-                sh '''
-                    docker build -t "$RUN_NAME:site" .
-                    docker build -t "$RUN_NAME:tests" tests
-                '''
-            }
-        }
-        stage('Start Staging') {
-            steps {
-                sh '''
-                    docker network create "$RUN_NAME"
-                    docker run -d --name "$RUN_NAME-staging" --network "$RUN_NAME" \
-                        --network-alias site "$RUN_NAME:site"
-                '''
-            }
-        }
-        stage('Test') {
-            steps {
-                sh '''
-                    docker run --rm --network "$RUN_NAME" \
-                        --mount "type=bind,source=$WORKSPACE/results,target=/results" \
-                        "$RUN_NAME:tests"
-                '''
-            }
-            post {
-                always {
-                    junit testResults: 'results/junit.xml', allowEmptyResults: true
-                    archiveArtifacts artifacts: 'results/*.png', allowEmptyArchive: true
-                }
-            }
-        }
-        stage('Deploy') {
-            steps {
-                sh '''
-                    if docker container inspect "$LIVE_NAME" >/dev/null 2>&1; then
-                        docker rm -f "$LIVE_NAME"
-                    fi
-                    docker run -d --restart unless-stopped --name "$LIVE_NAME" \
-                        -p "$LIVE_PORT:80" "$RUN_NAME:site"
-                '''
-            }
-        }
+      }
     }
-    post {
-        always {
-            sh '''
-                if [ -n "$RUN_NAME" ]; then
-                    docker rm -f "$RUN_NAME-staging" 2>/dev/null || true
-                    docker network rm "$RUN_NAME" 2>/dev/null || true
-                fi
-            '''
-        }
+    stage('Containerized Selenium Testing') {
+      steps {
+        sh 'mkdir -p reports'
+        sh 'docker build -t "$TEST_IMAGE" ./tests'
+        sh 'docker run -d --name "$SELENIUM_CONTAINER" --network "$TEST_NETWORK" selenium/standalone-chrome:4.34.0'
+        sh '''for i in $(seq 1 30); do docker exec "$SELENIUM_CONTAINER" curl -fsS http://localhost:4444/status && break; sleep 2; done'''
+        sh 'docker run --rm --network "$TEST_NETWORK" -e BASE_URL=http://$APP_CONTAINER:5000 -e SELENIUM_URL=http://$SELENIUM_CONTAINER:4444/wd/hub -v "$WORKSPACE/reports:/reports" "$TEST_IMAGE"'
+      }
+      post { always { junit testResults: 'reports/report.xml', allowEmptyResults: true } }
     }
+  }
+  post {
+    always {
+      sh '''mkdir -p reports
+      if [ ! -s reports/report.xml ]; then
+        printf '%s\\n' '<testsuite name="Selenium" tests="0" failures="0" errors="0" skipped="0"></testsuite>' > reports/report.xml
+      fi'''
+      archiveArtifacts artifacts: 'reports/report.xml', allowEmptyArchive: true
+      sh '''docker rm -f "$APP_CONTAINER" "$DB_CONTAINER" "$SELENIUM_CONTAINER" >/dev/null 2>&1 || true
+      docker network rm "$TEST_NETWORK" >/dev/null 2>&1 || true'''
+      script {
+        if (env.EMAIL_TO?.trim()) {
+          emailext to: env.EMAIL_TO,
+            subject: "Jenkins #${BUILD_NUMBER}: ${currentBuild.currentResult}",
+            body: "Build #${BUILD_NUMBER} finished with status ${currentBuild.currentResult}.\nBuild URL: ${BUILD_URL}",
+            attachmentsPattern: 'reports/report.xml',
+            attachLog: false
+        } else {
+          echo 'EMAIL_TO is not configured; skipping email notification.'
+        }
+      }
+    }
+  }
 }

@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Task Tracker</title>
+<style>body{font:16px system-ui,sans-serif;max-width:720px;margin:3rem auto;padding:0 1rem;color:#182230}h1{color:#174ea6}form{display:flex;gap:.5rem}input{padding:.65rem;flex:1}button{padding:.65rem 1rem;cursor:pointer}li{margin:.8rem 0}.delete{display:inline}</style></head>
+<body><main><h1>Task Tracker</h1><p>Tasks are stored in PostgreSQL.</p>
+<form action="{{ url_for('create_task') }}" method="post"><label for="title">New task</label><input id="title" name="title" placeholder="e.g. Review deployment" required maxlength="200"><button type="submit">Add task</button></form>
+<h2>Tasks</h2><ul id="task-list">{% for task in tasks %}<li data-task-id="{{ task.id }}">{{ task.title }} <form class="delete" action="{{ url_for('delete_task', task_id=task.id) }}" method="post"><button type="submit" aria-label="Delete {{ task.title }}">Delete</button></form></li>{% else %}<li id="empty-state">No tasks yet.</li>{% endfor %}</ul>
+</main></body></html>
