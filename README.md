@@ -18,3 +18,4 @@ On Ubuntu EC2 install Java, Jenkins LTS, Docker Engine, and Git. Install Git, Pi
 Configure the GitHub job trigger, then add a webhook using the Jenkins URL followed by `/github-webhook/`, content type `application/json`, push event. Limit SSH/Jenkins ingress to trusted addresses and ensure GitHub can reach the Jenkins URL. The pipeline publishes port 5000. The app and database containers stay up after a build and the next build replaces them; lint and test containers are removed. Docker socket access is root-equivalent.
 
 The pipeline has run successfully on EC2 through the Selenium stage. Email delivery still needs SMTP settings and `EMAIL_TO` in Jenkins.
+This is a jenkins webhook test
